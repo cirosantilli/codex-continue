@@ -66,7 +66,7 @@ When Codex prints a usage-limit message with either an absolute reset time or a 
 Build and upload:
 
 ```sh
-python -m pip install build twine
+pipx install build twine
 python -m build
-python -m twine upload dist/*
+twine upload dist/*
 ```

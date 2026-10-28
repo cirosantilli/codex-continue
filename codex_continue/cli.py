@@ -17,6 +17,8 @@ this waits until the reset time, then injects:
 into the SAME running Codex session and sends a real terminal Enter key
 (carriage return, \\r), not just a newline.
 
+When the selected model is at capacity, retry after a configurable delay.
+
 Install:
   pipx install codex-continue
 
@@ -30,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+from dataclasses import dataclass
 import os
 import re
 import select
@@ -57,6 +60,11 @@ LIMIT_AT_RE = re.compile(
 LIMIT_IN_RE = re.compile(
     r"you[’']ve hit your usage limit.*?try again\s+in\s+([^\r\n.]+)",
     re.IGNORECASE | re.DOTALL,
+)
+
+CAPACITY_RE = re.compile(
+    r"selected\s+model\s+is\s+at\s+capacity\.",
+    re.IGNORECASE,
 )
 
 DURATION_RE = re.compile(
@@ -139,23 +147,39 @@ def parse_absolute_time(s: str, now: dt.datetime) -> dt.datetime:
     raise ValueError(f"could not parse absolute reset time: {s!r}")
 
 
-class LimitWatcher:
-    def __init__(self) -> None:
-        self.buf = ""
+@dataclass(frozen=True)
+class DetectedLimit:
+    reset_at: dt.datetime
+    raw: str
+    kind: str = "usage limit"
 
-    def feed(self, chunk: str) -> tuple[dt.datetime, str] | None:
+
+class LimitWatcher:
+    def __init__(self, capacity_retry_seconds: int = 5) -> None:
+        self.buf = ""
+        self.capacity_retry_seconds = capacity_retry_seconds
+
+    def feed(self, chunk: str) -> DetectedLimit | None:
         self.buf = (self.buf + strip_ansi(chunk))[-20000:]
         now = dt.datetime.now().astimezone()
 
         m = LIMIT_AT_RE.search(self.buf)
         if m:
             raw = m.group(1).strip().rstrip(" .)")
-            return parse_absolute_time(raw, now), raw
+            return DetectedLimit(parse_absolute_time(raw, now), raw)
 
         m = LIMIT_IN_RE.search(self.buf)
         if m:
             raw = m.group(1).strip().rstrip(" .)")
-            return now + parse_duration(raw), raw
+            return DetectedLimit(now + parse_duration(raw), raw)
+
+        m = CAPACITY_RE.search(self.buf)
+        if m:
+            return DetectedLimit(
+                now + dt.timedelta(seconds=self.capacity_retry_seconds),
+                m.group(0),
+                "model capacity",
+            )
 
         return None
 
@@ -259,13 +283,19 @@ def main() -> int:
     ap.add_argument(
         "--continue-prompt",
         default="Continue",
-        help="Text to inject after the reset time.",
+        help="Text to inject after the reset time or capacity retry delay.",
     )
     ap.add_argument(
         "--grace-seconds",
         type=int,
         default=90,
         help="Extra wait after the advertised reset time.",
+    )
+    ap.add_argument(
+        "--capacity-retry-seconds",
+        type=int,
+        default=5,
+        help="Wait before retrying when the selected model is at capacity (default: 5).",
     )
     ap.add_argument(
         "--enter-presses",
@@ -285,6 +315,8 @@ def main() -> int:
         help="Arguments to pass to codex. Use -- before prompts or codex options.",
     )
     args = ap.parse_args()
+    if args.capacity_retry_seconds < 0:
+        ap.error("--capacity-retry-seconds must be non-negative")
 
     cmd = codex_command(args.codex_args)
 
@@ -298,7 +330,7 @@ def main() -> int:
         dimensions=term_size(),
     )
 
-    watcher = LimitWatcher()
+    watcher = LimitWatcher(capacity_retry_seconds=args.capacity_retry_seconds)
 
     stdin_fd = sys.stdin.fileno()
     stdout_fd = sys.stdout.fileno()
@@ -332,13 +364,15 @@ def main() -> int:
                 detected = watcher.feed(text)
 
                 if detected:
-                    reset_at, raw = detected
+                    reset_at, raw = detected.reset_at, detected.raw
                     now = dt.datetime.now().astimezone()
-                    sleep_s = max(0.0, (reset_at - now).total_seconds()) + args.grace_seconds
+                    sleep_s = max(0.0, (reset_at - now).total_seconds())
+                    if detected.kind == "usage limit":
+                        sleep_s += args.grace_seconds
 
                     msg = (
-                        f"\n[codex-continue] usage limit detected: {raw!r}\n"
-                        f"[codex-continue] parsed reset time: {reset_at.isoformat()}\n"
+                        f"\n[codex-continue] {detected.kind} detected: {raw!r}\n"
+                        f"[codex-continue] retry time: {reset_at.isoformat()}\n"
                         f"[codex-continue] sleeping {int(sleep_s)} seconds, then injecting: "
                         f"{args.continue_prompt!r}\n"
                     )

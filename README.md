@@ -1,6 +1,6 @@
 # codex-continue
 
-Expect-style wrapper that automatically sends a "Continue" message to Codex CLI after your usage limit resets.
+Expect-style wrapper that automatically sends a "Continue" message to Codex CLI after your usage limit resets or when the selected model is at capacity.
 
 Quickstart:
 
@@ -60,6 +60,18 @@ codex-continue --continue-prompt "Continue exactly where you left off"
 ```
 
 When Codex prints a usage-limit message with either an absolute reset time or a relative duration, `codex-continue` keeps the same Codex process alive, waits until the reset time plus a grace period, then injects the continuation prompt and presses Enter.
+
+It also handles:
+
+> Selected model is at capacity. Please try a different model.
+
+For capacity errors, it waits five seconds and sends the continuation prompt in the same session, retrying each time the error appears. Customize this delay with:
+
+```sh
+codex-continue --capacity-retry-seconds 10
+```
+
+The usage-limit grace period does not apply to capacity retries. The selected model stays the same.
 
 ## Publishing
 

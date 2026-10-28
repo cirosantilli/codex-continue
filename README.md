@@ -75,10 +75,55 @@ The usage-limit grace period does not apply to capacity retries. The selected mo
 
 ## Publishing
 
-Build and upload:
+Install the publishing tools once:
 
 ```sh
-pipx install build twine
-python -m build
-twine upload dist/*
+pipx install build
+pipx install twine
 ```
+
+Commit your changes, then run the release script from the repository root with a clean working tree:
+
+```sh
+./release
+```
+
+It runs the tests, increments the minor version and resets the patch version (for example, `0.1.1` → `0.2.0`), updates all three version declarations, builds into `dist/<version>/`, and checks the artifacts. It commits the version bump as `Release <version>`, uploads only that version's wheel and source distribution, then creates an annotated Git tag named `v<version>`. It stops on failure and rejects existing tags. The commit and tag stay local; push them when ready:
+
+```sh
+git push
+git push origin "v$(python3 -c 'from codex_continue import __version__; print(__version__)')"
+```
+
+Tests use the Python interpreter running `release` by default; set `PYTHON=/path/to/python` to use an environment containing the project's dependencies. The build uses the `pyproject-build` command installed by pipx.
+
+To build and validate without uploading, committing, or tagging:
+
+```sh
+./release --no-upload
+```
+
+The bumped version remains in the source files if a build or check fails, and the release commit remains if the upload fails. To retry, or to publish after `--no-upload`, first commit any pending changes, then keep the current version:
+
+```sh
+./release --no-bump
+```
+
+PyPI does not allow replacing previously uploaded files, even after deletion. If an upload partially succeeded, upload only the missing artifact rather than rebuilding and replacing the published file.
+
+Twine accepts the PyPI API token through `TWINE_PASSWORD`, with `TWINE_USERNAME=__token__`. For Bash, read the token without putting it in shell history:
+
+```bash
+read -rsp 'PyPI API token: ' TWINE_PASSWORD; echo
+export TWINE_PASSWORD
+export TWINE_USERNAME=__token__
+./release
+```
+
+The same variables work for a direct upload of existing artifacts:
+
+```sh
+twine upload dist/codex_continue-0.1.1-py3-none-any.whl dist/codex_continue-0.1.1.tar.gz
+```
+
+The script defaults `TWINE_USERNAME` to `__token__`; without `TWINE_PASSWORD`, Twine can prompt for the token. Set `TWINE_NON_INTERACTIVE=1` to fail instead of prompting when credentials are missing. See [Twine's environment variable documentation](https://twine.readthedocs.io/en/stable/#environment-variables).

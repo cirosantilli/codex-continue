@@ -10,7 +10,7 @@ def readme():
 
 setup(
     name="codex-continue",
-    version="0.2.0",
+    version="0.3.0",
     description="Run Codex in a pty and automatically continue after usage-limit resets",
     long_description=readme(),
     long_description_content_type="text/markdown",
